@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>V2X Mesh Sim</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Space+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg-canvas: #0a0e17;
+  --bg-panel: oklch(18% 0.015 250);
+  --text-main: oklch(92% 0.01 250);
+  --text-muted: oklch(70% 0.02 250);
+  --border-dim: oklch(30% 0.02 250);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{overflow:hidden;background:var(--bg-canvas);font-family:'Space Grotesk',sans-serif;color:var(--text-main)}
+#panel{position:fixed;top:0;left:0;width:320px;height:100vh;background:var(--bg-panel);border-right:1px solid var(--border-dim);padding:32px 24px;z-index:100;overflow-y:auto}
+h1{font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:700;color:#00ff88;margin-bottom:8px;letter-spacing:1px;text-transform:uppercase}
+.sub{font-size:13px;color:var(--text-muted);margin-bottom:32px;line-height:1.4}
+.sec{font-family:'JetBrains Mono',monospace;font-size:10px;text-transform:uppercase;letter-spacing:2px;color:var(--text-muted);margin:0 0 12px;border-bottom:1px solid var(--border-dim);padding-bottom:6px}
+.bg{display:flex;flex-direction:column;gap:1px;margin-bottom:32px}
+.btn{padding:12px 16px;border:1px solid var(--border-dim);background:transparent;color:var(--text-main);font-family:'JetBrains Mono',monospace;font-size:11px;text-transform:uppercase;cursor:pointer;transition:background 0.1s, color 0.1s;text-align:left}
+.btn:hover{background:var(--text-main);color:var(--bg-panel);border-color:var(--text-main)}
+.btn.danger{border-color:#ff3300;color:#ff3300}
+.btn.danger:hover{background:#ff3300;color:var(--bg-panel)}
+.btn .i{margin-right:8px;font-size:14px}
+#stats{margin-bottom:32px}
+.sr{display:flex;justify-content:space-between;font-size:12px;padding:6px 0;border-bottom:1px dotted var(--border-dim)}
+.sl{color:var(--text-muted)}
+.sv{font-family:'JetBrains Mono',monospace;color:#00ff88;font-weight:700;font-variant-numeric:tabular-nums}
+.li{display:flex;align-items:center;font-size:11px;padding:5px 0;font-family:'JetBrains Mono',monospace}
+.ld{width:8px;height:8px;margin-right:12px;flex-shrink:0}
+#conn{margin-top:24px;text-align:left;font-size:11px;font-family:'JetBrains Mono',monospace;color:var(--text-muted)}
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>System // V2X</h1>
+  <div class="sub">Decentralised V2X Mesh Network & Cooperative Safety Engine</div>
+  
+  <div class="sec">Operations</div>
+  <div class="bg">
+    <button class="btn" onclick="cmd('SPAWN_AMBULANCE')"><span class="i">🚑</span>Deploy Ambulance</button>
+    <button class="btn" onclick="cmd('TRIGGER_RLV')"><span class="i">🚦</span>Inject Violator</button>
+    <button class="btn danger" onclick="cmd('TRIGGER_ACCIDENT')"><span class="i">💥</span>Hazard Blockade</button>
+  </div>
+  
+  <div class="sec">Parameters</div>
+  <div class="bg">
+    <button class="btn" onclick="cmd('SPAWN_CAR')"><span class="i">🚗</span>Add Traffic Unit</button>
+    <button class="btn" onclick="cmd('TOGGLE_COMMS')"><span class="i">👁</span>Toggle Mesh Rings</button>
+    <button class="btn" onclick="cmd('PAUSE')"><span class="i">⏸</span>Halt Runtime</button>
+    <button class="btn danger" onclick="cmd('RESET')"><span class="i">🔄</span>Purge Entities</button>
+  </div>
+  
+  <div class="sec">Telemetry</div>
+  <div id="stats">
+    <div class="sr"><span class="sl">Active Units</span><span class="sv" id="sv">0</span></div>
+    <div class="sr"><span class="sl">Collisions Avoided</span><span class="sv" id="sc">0</span></div>
+    <div class="sr"><span class="sl">Yield Events</span><span class="sv" id="sy">0</span></div>
+    <div class="sr"><span class="sl">Mesh Alerts</span><span class="sv" id="sa">0</span></div>
+  </div>
+  
+  <div class="sec">Legend</div>
+  <div id="leg">
+    <div class="li"><div class="ld" style="background:#00ff88"></div>CRUISING</div>
+    <div class="li"><div class="ld" style="background:#66ccff"></div>NEGOTIATING</div>
+    <div class="li"><div class="ld" style="background:#aaaaaa"></div>COOLDOWN</div>
+    <div class="li"><div class="ld" style="background:#ff9900"></div>YIELDING</div>
+    <div class="li"><div class="ld" style="background:#ff3300"></div>EMERGENCY BRAKE</div>
+    <div class="li"><div class="ld" style="background:#000000;border:1px solid #ff3300"></div>COLLIDED BLOCKADE</div>
+    <div class="li"><div class="ld" style="background:#0099ff"></div>AMBULANCE</div>
+    <div class="li"><div class="ld" style="background:#aa55ff"></div>SIGNAL STOP</div>
+  </div>
+  <div id="conn">Establishing uplink...</div>
+</div>
+
+<script>
+/* ═══ SCENE ═══ */
+const scene=new THREE.Scene();
+scene.fog=new THREE.FogExp2(0x0a0e17,.004);
+const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,1,600);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.1;
+document.body.appendChild(renderer.domElement);
+
+/* ═══ LIGHTING ═══ */
+scene.add(new THREE.AmbientLight(0x8899bb,.5));
+const sun=new THREE.DirectionalLight(0xffeedd,.9);
+sun.position.set(80,140,60);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+const sc=sun.shadow.camera;sc.left=-160;sc.right=160;sc.top=160;sc.bottom=-160;sc.near=10;sc.far=350;
+scene.add(sun);
+scene.add(new THREE.DirectionalLight(0x4466aa,.2).translateX(-40).translateY(10));
+
+/* ═══ GROUND (green grass) ═══ */
+const gnd=new THREE.Mesh(new THREE.PlaneGeometry(500,500),
+  new THREE.MeshStandardMaterial({color:0x1a6b2a,roughness:.95}));
+gnd.rotation.x=-Math.PI/2;gnd.receiveShadow=true;scene.add(gnd);
+
+const RM=new THREE.MeshStandardMaterial({color:0x222228,roughness:.9,metalness:.1});
+const LNM=new THREE.MeshBasicMaterial({color:0xddaa55});
+const SWM=new THREE.MeshStandardMaterial({color:0x445566,roughness:.9});
+const BDM=new THREE.MeshStandardMaterial({color:0x334455,roughness:.8});
+const RDM=new THREE.MeshStandardMaterial({color:0x223344,roughness:.9});
+
+/* ═══ BLD/ROAD GEN ═══ */
+/* ═══ ROADS ═══ */
+const G=60,RW=20; // grid spacing, road width (4 lanes wide)
+const roadMat=new THREE.MeshStandardMaterial({color:0x2a2e36,roughness:.85});
+function addRoad(len,rotZ,px,pz){
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(RW,len),roadMat);
+  m.rotation.x=-Math.PI/2;m.rotation.z=rotZ;
+  m.position.set(px,.06,pz);m.receiveShadow=true;scene.add(m);
+}
+for(let z of [-G,0,G]) addRoad(400,Math.PI/2,0,z);
+for(let x of [-G,0,G]) addRoad(400,0,x,0);
+
+/* ═══ LANE MARKINGS ═══ */
+const dashMat=new THREE.MeshBasicMaterial({color:0x667788});
+const yellowMat=new THREE.MeshBasicMaterial({color:0xccaa44});
+function addDash(x,z,rz,mat){
+  const d=new THREE.Mesh(new THREE.PlaneGeometry(.3,3),mat||dashMat);
+  d.rotation.x=-Math.PI/2;d.rotation.z=rz;d.position.set(x,.07,z);scene.add(d);
+}
+// Centre-line (yellow) + inter-lane dashes (white) for each road
+const laneDiv=3.5; // offset between two lanes in same direction
+for(let r of [-G,0,G])for(let i=-180;i<=180;i+=7){
+  if([-G,0,G].some(c=>Math.abs(i-c)<RW/2+1))continue;
+  // Centre double-yellow for N-S roads
+  addDash(r,i,0,yellowMat);
+  // Inter-lane dashes (white) at ±laneDiv from centre for N-S roads
+  addDash(r+laneDiv,i,0); addDash(r-laneDiv,i,0);
+  // Centre double-yellow for E-W roads
+  addDash(i,r,Math.PI/2,yellowMat);
+  // Inter-lane dashes for E-W roads
+  addDash(i,r+laneDiv,Math.PI/2); addDash(i,r-laneDiv,Math.PI/2);
+}
+
+/* ═══ CITY BLOCKS (grass + buildings) ═══ */
+const blockCenters=[];
+for(let bx of [-G/2,G/2]) for(let bz of [-G/2,G/2]) blockCenters.push({x:bx,z:bz});
+// also outer blocks
+for(let bx of [-G*1.5,-G/2,G/2,G*1.5]) for(let bz of [-G*1.5,-G/2,G/2,G*1.5]){
+  if(!blockCenters.some(b=>b.x===bx&&b.z===bz)) blockCenters.push({x:bx,z:bz});
+}
+const bldgMat=new THREE.MeshStandardMaterial({color:0x556677,roughness:.7,metalness:.3});
+const bldgMat2=new THREE.MeshStandardMaterial({color:0x667788,roughness:.6,metalness:.3});
+blockCenters.forEach(b=>{
+  // Raised grass patch
+  const sz=G-RW-2;
+  const grass=new THREE.Mesh(new THREE.BoxGeometry(sz,.3,sz),
+    new THREE.MeshStandardMaterial({color:0x228B22,roughness:.9}));
+  grass.position.set(b.x,.08,b.z);grass.receiveShadow=true;scene.add(grass);
+  // 2-4 buildings per block
+  const nb=2+Math.floor(Math.random()*3);
+  for(let i=0;i<nb;i++){
+    const bw=4+Math.random()*12, bd=4+Math.random()*12, bh=3+Math.random()*18;
+    const bx=b.x+(Math.random()-.5)*(sz-bw-2);
+    const bz=b.z+(Math.random()-.5)*(sz-bd-2);
+    const bld=new THREE.Mesh(new THREE.BoxGeometry(bw,bh,bd),Math.random()>.5?bldgMat:bldgMat2);
+    bld.position.set(bx,bh/2+.15,bz);bld.castShadow=true;bld.receiveShadow=true;scene.add(bld);
+  }
+});
+
+/* ═══ HOSPITAL (NE intersection) ═══ */
+(function(){
+  const hx=G, hz=G; // matches HOSPITAL=(60,60) on server
+  // White building
+  const hb=new THREE.Mesh(new THREE.BoxGeometry(14,10,14),
+    new THREE.MeshStandardMaterial({color:0xeeeeee,roughness:.5}));
+  hb.position.set(hx+G/2,5,hz+G/2);hb.castShadow=true;scene.add(hb);
+  // Red cross on top
+  const crossMat=new THREE.MeshStandardMaterial({color:0xcc0000,emissive:0xcc0000,emissiveIntensity:.6});
+  const c1=new THREE.Mesh(new THREE.BoxGeometry(8,.3,2),crossMat);
+  c1.position.set(hx+G/2,10.2,hz+G/2);scene.add(c1);
+  const c2=new THREE.Mesh(new THREE.BoxGeometry(2,.3,8),crossMat);
+  c2.position.set(hx+G/2,10.2,hz+G/2);scene.add(c2);
+  // "H" label sphere hovering above
+  const hLight=new THREE.PointLight(0xff0000,1,40);
+  hLight.position.set(hx+G/2,14,hz+G/2);scene.add(hLight);
+})();
+
+/* ═══ TRAFFIC LIGHT POLES ═══ */
+const tlMeshes=[];
+const stopLines=[];
+const tlCorners=[{dx:-1,dz:-1,ax:'y'},{dx:1,dz:-1,ax:'x'},{dx:-1,dz:1,ax:'x'},{dx:1,dz:1,ax:'y'}];
+
+const boxGeo = new THREE.BoxGeometry(1.2, 3.5, 1.2);
+const poleMat = new THREE.MeshStandardMaterial({color:0x111111, roughness:0.9});
+const lightOffMat = new THREE.MeshBasicMaterial({color:0x111111});
+const sGeo = new THREE.SphereGeometry(0.4, 16, 16);
+
+for(let ix of [-G,0,G]) for(let iz of [-G,0,G]){
+  tlCorners.forEach(c=>{
+    const px=ix+c.dx*(RW/2+1.5), pz=iz+c.dz*(RW/2+1.5);
+    
+    // Pole
+    const pole=new THREE.Mesh(new THREE.CylinderGeometry(.15,.15,7,8), poleMat);
+    pole.position.set(px,3.5,pz);pole.castShadow=true;scene.add(pole);
+    
+    // Signal Box
+    const box = new THREE.Mesh(boxGeo, poleMat);
+    box.position.set(px, 7.5, pz); box.castShadow=true;
+    // Rotate box to face traffic
+    box.rotation.y = (c.ax === 'x') ? Math.PI/2 : 0;
+    scene.add(box);
+    
+    // 3 Lights (Red, Yellow, Green)
+    const redL = new THREE.Mesh(sGeo, lightOffMat); 
+    const yelL = new THREE.Mesh(sGeo, lightOffMat);
+    const grnL = new THREE.Mesh(sGeo, lightOffMat);
+    const faceOffset = (c.dx < 0 && c.ax === 'x') ? 0.61 : -0.61; // Need to face exact right way, but double sided for ease:
+    
+    redL.position.set(px, 8.5, pz);
+    yelL.position.set(px, 7.5, pz);
+    grnL.position.set(px, 6.5, pz);
+    
+    if (c.ax === 'x') {
+        redL.position.x += (c.dx * -0.6); yelL.position.x += (c.dx * -0.6); grnL.position.x += (c.dx * -0.6);
+        redL.scale.x = 0.2; yelL.scale.x = 0.2; grnL.scale.x = 0.2;
+    } else {
+        redL.position.z += (c.dz * -0.6); yelL.position.z += (c.dz * -0.6); grnL.position.z += (c.dz * -0.6);
+        redL.scale.z = 0.2; yelL.scale.z = 0.2; grnL.scale.z = 0.2;
+    }
+    
+    scene.add(redL); scene.add(yelL); scene.add(grnL);
+    
+    tlMeshes.push({red:redL, yel:yelL, grn:grnL, axis:c.ax});
+  });
+  
+  const slN=new THREE.Mesh(new THREE.PlaneGeometry(RW,1.5),new THREE.MeshBasicMaterial({color:0xff2200}));
+  slN.rotation.x=-Math.PI/2;slN.position.set(ix,0.09,iz-RW/2-2);scene.add(slN);stopLines.push({mesh:slN,axis:'y'});
+  const slS=new THREE.Mesh(new THREE.PlaneGeometry(RW,1.5),new THREE.MeshBasicMaterial({color:0xff2200}));
+  slS.rotation.x=-Math.PI/2;slS.position.set(ix,0.09,iz+RW/2+2);scene.add(slS);stopLines.push({mesh:slS,axis:'y'});
+  const slE=new THREE.Mesh(new THREE.PlaneGeometry(1.5,RW),new THREE.MeshBasicMaterial({color:0xff2200}));
+  slE.rotation.x=-Math.PI/2;slE.position.set(ix+RW/2+2,0.09,iz);scene.add(slE);stopLines.push({mesh:slE,axis:'x'});
+  const slW=new THREE.Mesh(new THREE.PlaneGeometry(1.5,RW),new THREE.MeshBasicMaterial({color:0xff2200}));
+  slW.rotation.x=-Math.PI/2;slW.position.set(ix-RW/2-2,0.09,iz);scene.add(slW);stopLines.push({mesh:slW,axis:'x'});
+}
+
+function updateTL(ga){
+  tlMeshes.forEach(t=>{
+    const isGreen = t.axis === ga;
+    t.red.material = isGreen ? lightOffMat : new THREE.MeshBasicMaterial({color:0xff1100});
+    t.grn.material = isGreen ? new THREE.MeshBasicMaterial({color:0x00ff44}) : lightOffMat;
+  });
+  stopLines.forEach(sl=>{
+    const g=sl.axis===ga, c=g?0x00ff66:0xff2200;
+    sl.mesh.material.color.setHex(c);
+  });
+}
+
+/* ═══ VEHICLES ═══ */
+const carGeo=new THREE.BoxGeometry(2.5,1.6,5);
+const meshMap={};
+let showComms=true;
+function carMat(hex,op){
+  const c=new THREE.Color(hex);
+  return new THREE.MeshStandardMaterial({color:c,emissive:c,emissiveIntensity:.5,
+    roughness:.25,metalness:.7,transparent:op<0.99,opacity:op});
+}
+function getCar(v){
+  if(meshMap[v.id]) return meshMap[v.id];
+  const body=new THREE.Mesh(carGeo,carMat(v.color,v.opacity||1));
+  body.castShadow=true;scene.add(body);
+  const ring=new THREE.Mesh(new THREE.RingGeometry(58,60,48),
+    new THREE.MeshBasicMaterial({color:0x00ffaa,transparent:true,opacity:.06,side:THREE.DoubleSide}));
+  ring.rotation.x=-Math.PI/2;ring.position.y=.3;scene.add(ring);
+  meshMap[v.id]={body,ring};return meshMap[v.id];
+}
+
+/* ═══ WEBSOCKET ═══ */
+const ws=new WebSocket("ws://localhost:8765");
+const ce=document.getElementById("conn");
+ws.onopen=()=>{ce.textContent="🟢 Connected";ce.style.color="#00ffaa"};
+ws.onerror=()=>{ce.textContent="🔴 Failed — run server.py";ce.style.color="#ff4444"};
+ws.onclose=()=>{ce.textContent="🟠 Disconnected";ce.style.color="#ff9900"};
+function cmd(c){if(ws.readyState===1)ws.send(JSON.stringify({command:c}))}
+
+ws.onmessage=e=>{
+  const f=JSON.parse(e.data);
+  if(f.traffic_light) updateTL(f.traffic_light.green_axis);
+  if(f.show_comms!==undefined) showComms=f.show_comms;
+  if(f.stats){
+    document.getElementById("sv").textContent=f.stats.total_vehicles;
+    document.getElementById("sc").textContent=f.stats.collisions_prevented;
+    document.getElementById("sy").textContent=f.stats.yields;
+    document.getElementById("sa").textContent=f.stats.active_alerts;
+  }
+  const live=new Set();
+  (f.vehicles||[]).forEach(v=>{
+    live.add(v.id);const o=getCar(v);
+    o.body.position.set(v.x,1,v.y);
+    o.body.material=carMat(v.color,v.opacity||1);
+    o.body.rotation.y=-v.heading*Math.PI/180+Math.PI/2;
+    o.body.scale.set(1,v.is_amb?1.6:1,1);
+    o.ring.position.set(v.x,.3,v.y);
+    o.ring.visible=showComms&&v.is_v2x;
+    if(v.state==="hazard"||v.state==="emergency"||v.state==="collided"){
+      o.ring.scale.set(0.5, 0.5, 0.5);
+      o.ring.material.opacity = v.state==="collided" ? .5 : .15+Math.sin(Date.now()*.008)*.08;
+      o.ring.material.color.setHex(v.state==="collided" ? 0x000000 : 0xff3300);
+    }else{
+      o.ring.scale.set(1, 1, 1);
+      o.ring.material.opacity=.05;
+      o.ring.material.color.setHex(0x00ffaa);
+    }
+  });
+  for(const id in meshMap) if(!live.has(Number(id))){
+    scene.remove(meshMap[id].body);scene.remove(meshMap[id].ring);delete meshMap[id];
+  }
+};
+
+/* ═══ ORBIT CAMERA ═══ */
+let drag=false,pm={x:0,y:0},th=Math.PI/4,ph=Math.PI/4.5,dist=200;
+function uc(){
+  camera.position.set(dist*Math.sin(ph)*Math.cos(th),dist*Math.cos(ph),
+                      dist*Math.sin(ph)*Math.sin(th));
+  camera.lookAt(0,0,0);
+}
+uc();
+renderer.domElement.addEventListener('mousedown',e=>{drag=true;pm={x:e.clientX,y:e.clientY}});
+window.addEventListener('mouseup',()=>drag=false);
+window.addEventListener('mousemove',e=>{
+  if(!drag)return;
+  th-=(e.clientX-pm.x)*.005;ph=Math.max(.15,Math.min(1.4,ph+(e.clientY-pm.y)*.005));
+  pm={x:e.clientX,y:e.clientY};uc();
+});
+renderer.domElement.addEventListener('wheel',e=>{dist=Math.max(60,Math.min(400,dist+e.deltaY*.15));uc()});
+
+/* ═══ RENDER ═══ */
+(function anim(){requestAnimationFrame(anim);renderer.render(scene,camera)})();
+window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script>
+</body>
+</html>
